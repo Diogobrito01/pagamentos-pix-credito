@@ -1,0 +1,78 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: payments_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: payments_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  temporal:
+    image: temporalio/auto-setup:latest
+    container_name: payments_temporal
+    ports:
+      - "7233:7233"  # gRPC
+      - "8088:8088"  # UI (Web UI)
+    environment:
+      - DB=postgres12  # Driver correto para PostgreSQL 12+
+      - DB_PORT=5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PWD=postgres
+      - POSTGRES_SEEDS=postgres
+      - SKIP_DEFAULT_NAMESPACE_CREATION=false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "temporal operator cluster health || exit 0"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payments_api
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: payments_db
+      PORT: 3000
+      NODE_ENV: production
+      DB_SYNCHRONIZE: 'true'
+      TZ: America/Sao_Paulo
+      # Mercado Pago URLs - IMPORTANTE: Mercado Pago exige HTTPS (não aceita localhost)
+      # Para desenvolvimento, use ngrok ou URLs HTTPS válidas
+      # Se não configurado, auto_return será desabilitado automaticamente
+      MERCADO_PAGO_SUCCESS_URL: https://test.com/success
+      MERCADO_PAGO_FAILURE_URL: https://test.com/failure
+      MERCADO_PAGO_PENDING_URL: https://test.com/pending
+      # Temporal Configuration
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: default
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+    volumes:
+      - ./.env:/app/.env
+
+volumes:
+  postgres_data:
+
